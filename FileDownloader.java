@@ -11,14 +11,14 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public class FileDownloader {
     // ===== 可配置参数 =====
-    private static final int FILE_NAME_DISPLAY_LENGTH = 25;   // 文件名显示长度
-    private static final int PROGRESS_BAR_WIDTH = 40;         // 进度条长度
-    private static final double SPEED_UNIT_THRESHOLD = 1024;  // KB/s → MB/s 切换阈值
+    private static final int FILE_NAME_DISPLAY_LENGTH = 25;
+    private static final int PROGRESS_BAR_WIDTH = 40;
+    private static final double SPEED_UNIT_THRESHOLD = 1024;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
     private static final String USER_AGENT = "FileDownloader/5.0";
     private static final int MAX_REDIRECTS = 20;
-    private static final int MAX_RETRIES = 3;                 // 网络故障重试次数
-    private static final long RETRY_DELAY_MS = 2000;          // 每次重试间隔（毫秒）
+    private static final int MAX_RETRIES = 3;
+    private static final long RETRY_DELAY_MS = 2000;
 
     private static HttpClient httpClient;
 
@@ -38,14 +38,12 @@ public class FileDownloader {
         }
     }
 
-    // ===== HTTP 客户端初始化（支持代理） =====
     private static void initHttpClient() {
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(CONNECT_TIMEOUT)
                 .version(HttpClient.Version.HTTP_2);
 
-        // 检查代理环境变量（按优先级）
         String[] proxyVars = {"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"};
         String proxyValue = null;
         for (String var : proxyVars) {
@@ -57,7 +55,6 @@ public class FileDownloader {
             }
         }
 
-        // 也支持 Java 系统属性 -Dhttps.proxyHost / -Dhttps.proxyPort
         if (proxyValue == null) {
             String sysHost = System.getProperty("https.proxyHost");
             String sysPort = System.getProperty("https.proxyPort", "8080");
@@ -83,7 +80,6 @@ public class FileDownloader {
         httpClient = builder.build();
     }
 
-    // ===== 参数解析 =====
     private static String parseUrl(String[] args) {
         for (String arg : args) {
             if (arg.startsWith("--URL=")) {
@@ -93,29 +89,23 @@ public class FileDownloader {
         return null;
     }
 
-    // ===== 交互式输入 URL =====
     private static String promptForUrl() {
         Scanner scanner = new Scanner(System.in);
         System.out.print("URL= ");
-        // 注意：浏览器的 URL 已经包含编码后的特殊字符（如 %26 表示 &），
-        // 所以直接原样使用，绝不能再做 URL 编码，否则会破坏签名/参数！
         return scanner.nextLine().trim();
     }
 
-    // ===== URL 预校验 =====
     private static URI validateAndParseUrl(String urlString) throws IOException {
-        // 清理不可见字符
         String cleaned = urlString
-                .replace("\uFEFF", "")     // BOM
-                .replace("\u200B", "")     // 零宽空格
-                .replace("\u00A0", " ")    // 不换行空格
+                .replace("\uFEFF", "")
+                .replace("\u200B", "")
+                .replace("\u00A0", " ")
                 .trim();
 
         if (cleaned.isEmpty()) {
             throw new IOException("URL is empty");
         }
 
-        // 协议自动补全
         if (!cleaned.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")) {
             if (cleaned.startsWith("//")) {
                 cleaned = "https:" + cleaned;
@@ -133,7 +123,6 @@ public class FileDownloader {
                     + "\n  Please check for missing slashes, spaces, or illegal characters.");
         }
 
-        // 协议检查
         String scheme = uri.getScheme();
         if (scheme == null || !(scheme.equalsIgnoreCase("http")
                 || scheme.equalsIgnoreCase("https"))) {
@@ -141,14 +130,12 @@ public class FileDownloader {
                     + " (only http/https supported)");
         }
 
-        // 主机名检查
         String host = uri.getHost();
         if (host == null || host.isEmpty()) {
             throw new IOException("URL has no valid hostname. Full URL was: " + cleaned
                     + "\n  Example of valid URL: https://example.com/path/file.zip");
         }
 
-        // 端口检查
         int port = uri.getPort();
         if (port > 65535) {
             throw new IOException("Invalid port: " + port);
@@ -157,7 +144,6 @@ public class FileDownloader {
         return uri;
     }
 
-    // ===== DNS 预检查 =====
     private static void preCheckDns(URI uri) throws IOException {
         String host = uri.getHost();
         try {
@@ -177,7 +163,6 @@ public class FileDownloader {
         }
     }
 
-    // ===== 主下载流程 =====
     private static void downloadFile(String urlString) throws Exception {
         System.out.println("\nInitializing download...");
         System.out.println("Raw URL: " + urlString);
@@ -210,8 +195,7 @@ public class FileDownloader {
         System.out.println("Saved to: " + outputPath);
     }
 
-    // ===== 带重试的请求发送 =====
-    private static HttpResponse<InputStream> sendWithRetries(URI uri) 
+    private static HttpResponse<InputStream> sendWithRetries(URI uri)
             throws IOException, InterruptedException {
         IOException lastException = null;
 
@@ -222,7 +206,6 @@ public class FileDownloader {
                     .header("User-Agent", USER_AGENT)
                     .header("Accept", "*/*");
 
-            // AWS S3 / 云存储 特殊处理
             String host = uri.getHost().toLowerCase();
             if (host.contains("amazonaws.com")
                     || host.contains("cloudfront.net")
@@ -234,7 +217,6 @@ public class FileDownloader {
             try {
                 HttpResponse<InputStream> response = sendRequestWithRedirects(rb, 0, uri);
 
-                // 5xx 服务器错误时重试
                 if (response.statusCode() >= 500 && attempt < MAX_RETRIES) {
                     System.err.println("Server error " + response.statusCode()
                             + ", retrying (" + attempt + "/" + MAX_RETRIES + ")...");
@@ -252,7 +234,6 @@ public class FileDownloader {
                     Thread.sleep(RETRY_DELAY_MS);
                 }
             } catch (IOException e) {
-                // 非网络超时/连接类的 IO 错误，直接抛出（例如 HTTP 错误已处理）
                 throw e;
             }
         }
@@ -263,7 +244,6 @@ public class FileDownloader {
                 + "\n  → Try increasing connect timeout or using a proxy.");
     }
 
-    // ===== 手动处理重定向（防止 Location 被吞） =====
     private static HttpResponse<InputStream> sendRequestWithRedirects(
             HttpRequest.Builder rb, int redirectCount, URI originalUri)
             throws IOException, InterruptedException {
@@ -295,22 +275,21 @@ public class FileDownloader {
         return response;
     }
 
-    // ===== 磁盘空间检查 =====
     private static void checkDiskSpace(Path outputPath, long fileSize) throws IOException {
         if (fileSize <= 0) return;
         File dir = outputPath.getParent() != null
                 ? outputPath.getParent().toFile()
                 : new File(".");
         long free = dir.getFreeSpace();
-        if (free < fileSize + (10L * 1024 * 1024)) { // 留出 10MB 缓冲
+        if (free < fileSize + (10L * 1024 * 1024)) {
             throw new IOException(String.format(
                     "Insufficient disk space.\n  Required: %.1fMB\n  Available: %.1fMB",
                     fileSize / 1048576.0, free / 1048576.0));
         }
     }
 
-    // ===== HTTP 状态错误处理 =====
-    private static void handleResponseErrors(HttpResponse<?> response) throws IOException {
+    // ★★★ 关键修复：参数类型从 HttpResponse<?> 改为 HttpResponse<InputStream> ★★★
+    private static void handleResponseErrors(HttpResponse<InputStream> response) throws IOException {
         int status = response.statusCode();
         if (status >= 400) {
             String body;
@@ -330,7 +309,6 @@ public class FileDownloader {
         }
     }
 
-    // ===== 带进度条的下载 =====
     private static void downloadWithProgress(HttpResponse<InputStream> response,
                                              long totalBytes,
                                              Path outputPath) throws IOException {
@@ -365,13 +343,10 @@ public class FileDownloader {
         }
     }
 
-    // ===== 文件名获取 =====
-    private static String getFileName(HttpResponse<?> response, URI uri) {
-        // 1. Content-Disposition
+    private static String getFileName(HttpResponse<InputStream> response, URI uri) {
         Optional<String> disposition = response.headers().firstValue("Content-Disposition");
         if (disposition.isPresent()) {
             String value = disposition.get();
-            // 匹配 filename*=UTF-8''xxx 或 filename="xxx"
             int idx = value.toLowerCase().indexOf("filename*=");
             if (idx >= 0) {
                 String sub = value.substring(idx + 10).split(";")[0].trim();
@@ -387,11 +362,9 @@ public class FileDownloader {
             }
         }
 
-        // 2. URL 路径
         String path = uri.getPath();
         String name = path.substring(path.lastIndexOf('/') + 1);
         if (name == null || name.isEmpty()) {
-            // 3. URL 查询参数中的 filename
             String query = uri.getQuery();
             if (query != null) {
                 for (String kv : query.split("&")) {
@@ -429,7 +402,6 @@ public class FileDownloader {
         return name.isEmpty() ? "download_" + System.currentTimeMillis() : name;
     }
 
-    // ===== 进度显示 =====
     private static String formatDisplayName(String fullName) {
         if (fullName.length() <= FILE_NAME_DISPLAY_LENGTH) {
             return String.format("%-" + FILE_NAME_DISPLAY_LENGTH + "s", fullName);
@@ -478,7 +450,6 @@ public class FileDownloader {
         return String.format("%.1fKB/s", kb);
     }
 
-    // ===== 友好的错误输出 =====
     private static String getFriendlyErrorMessage(Throwable e) {
         StringBuilder sb = new StringBuilder();
         Throwable cur = e;
@@ -510,7 +481,7 @@ public class FileDownloader {
             }
             cur = cur.getCause();
             depth++;
-            if (cur == e) break; // 防止循环
+            if (cur == e) break;
         }
         return sb.toString();
     }
